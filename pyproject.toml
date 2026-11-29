@@ -1,0 +1,34 @@
+[project]
+name = "snippet-crawler"
+version = "0.1.0"
+description = "Fetch a representative image and relevant text snippet from any web page."
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "beautifulsoup4>=4.12",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "openpyxl>=3.1",
+]
+
+[project.scripts]
+snippet-crawl = "snippet_crawler.cli:main"
+
+[project.optional-dependencies]
+# Headless-browser fallback for JavaScript-rendered pages.
+browser = ["playwright>=1.44"]
+dev = ["pytest>=8", "respx>=0.21", "ruff>=0.5"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
