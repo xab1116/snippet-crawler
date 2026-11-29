@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Extension tests</title>
+<body style="font:14px monospace">
+<h3 id="summary">running…</h3>
+<pre id="log"></pre>
+<script type="module">
+// How to run: from the extension/ folder, `python3 -m http.server 8766`, then open
+// http://127.0.0.1:8766/tests/run.html in Chrome. Every line should be PASS.
+import { extractPage, extractItems, nextAction } from "../lib/page-scripts.js";
+import { normalizeUrl, skipUrl, parseRobots, robotsAllows, toCsv, sameOrigin } from "../lib/helpers.js";
+
+const out = [];
+let failed = 0;
+function check(name, cond, detail = "") {
+  if (!cond) failed++;
+  out.push((cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  -> " + detail));
+}
+
+// Run a page script inside a fresh iframe exactly the way chrome.scripting does:
+// serialise the function and evaluate it in the page's own context.
+async function inPage(html, fn, args = []) {
+  const f = document.createElement("iframe");
+  f.srcdoc = html;
+  document.body.append(f);
+  await new Promise((r) => (f.onload = r));
+  try {
+    return f.contentWindow.eval("(" + fn.toString() + ").apply(null, " + JSON.stringify(args) + ")");
+  } finally { f.remove(); }
+}
+const page = (body, head = "") => `<!doctype html><html><head><title>T</title>${head}</head><body>${body}</body></html>`;
+
+// ---- extractPage ----
+let r = await inPage(page("", `<meta property="og:title" content="Hello"><meta property="og:description" content="Desc   here">
+  <meta property="og:image" content="/img/a.jpg">`), extractPage);
+check("extract: OpenGraph", r.title === "Hello" && r.text === "Desc here" && r.source === "opengraph" && r.image_url.endsWith("/img/a.jpg"), JSON.stringify(r));
+
+r = await inPage(page("", `<script type="application/ld+json">{"@type":"Article","headline":"LD","description":"LD desc","image":["https://cdn.x/a.jpg"]}<\/script>`), extractPage);
+check("extract: JSON-LD", r.title === "LD" && r.image_url === "https://cdn.x/a.jpg" && r.source === "jsonld", JSON.stringify(r));
+
+r = await inPage(page(`<nav><img src="/logo.png" width="500" height="500"></nav><main><img src="/small.jpg" width="50" height="50">
+  <img src="/big.jpg" width="900" height="600"><p>short</p><p>${"This is a long paragraph. ".repeat(5)}</p></main>`), extractPage);
+check("extract: heuristics pick big non-logo image", r.image_url.endsWith("/big.jpg") && r.source === "heuristic", JSON.stringify(r));
+check("extract: heuristics pick real paragraph", (r.text || "").startsWith("This is a long paragraph"));
+
+r = await inPage(page(`<a href="/a#x">A</a><a href="https://other.com/b">B</a><a href="mailto:x@y.z">M</a><a href="javascript:void(0)">J</a>`), extractPage);
+check("extract: links are absolute, http(s) only, no fragments", r.links.length === 2 && r.links.every((l) => /^https?:/.test(l) && !l.includes("#")), JSON.stringify(r.links));
+
+// ---- nextAction ----
+const next = async (body, sel = "", head = "") => inPage(page(body, head), nextAction, [sel, false]);
+
+r = await next(`<a href="/p1">Prev</a><a href="/p3">Next</a>`);
+check("next: text 'Next' link", r.found && r.href.endsWith("/p3") && r.how === "text", JSON.stringify(r));
+
+r = await next(`<a href="/other">Next stuff to read about cats and dogs and more</a>`, "", `<link rel="next" href="/page/2">`);
+check("next: rel=next wins", r.found && r.how === "rel-next" && r.href.endsWith("/page/2"), JSON.stringify(r));
+
+r = await next(`<nav class="pagination"><a href="/p1">‹</a><a href="/p1">1</a><a href="/p3">›</a></nav>`);
+check("next: arrow-only button, ignores left arrow", r.found && r.href.endsWith("/p3"), JSON.stringify(r));
+
+r = await next(`<ul class="pagination"><li><a href="/p1">1</a></li><li class="active"><a href="/p2">2</a></li><li><a href="/p3">3</a></li></ul>`);
+check("next: number after current page", r.found && r.how === "pagination-sibling" && r.href.endsWith("/p3"), JSON.stringify(r));
+
+r = await next(`<a class="btn next disabled" href="/p9">Next</a>`);
+check("next: disabled Next is ignored", !r.found, JSON.stringify(r));
+
+r = await next(`<a href="/p1">Previous page</a><a href="/p1">« Back</a>`);
+check("next: only previous links -> not found", !r.found, JSON.stringify(r));
+
+r = await next(`<a href="/x" style="display:none">Next</a>`);
+check("next: hidden Next is ignored", !r.found, JSON.stringify(r));
+
+r = await next(`<button id="more">Load more</button>`);
+check("next: 'Load more' button found with no href", r.found && r.href === null && r.score >= 55, JSON.stringify(r));
+
+r = await next(`<a href="/a">Next</a><a class="go" href="/b">Go on</a>`, "a.go");
+check("next: custom selector overrides auto-detect", r.found && r.how === "custom" && r.href.endsWith("/b"), JSON.stringify(r));
+
+r = await next(`<a href="/a">Next</a>`, "a.missing");
+check("next: bad custom selector reports error", !r.found && !!r.error, JSON.stringify(r));
+
+r = await next(`<a href="/a">Next</a>`, "###");
+check("next: invalid selector does not throw", !r.found && r.error === "invalid selector", JSON.stringify(r));
+
+// click test: the page's own handler must fire
+{
+  const f = document.createElement("iframe");
+  f.srcdoc = page(`<button onclick="document.body.dataset.clicked='yes'">Load more</button>`);
+  document.body.append(f);
+  await new Promise((res) => (f.onload = res));
+  const res = f.contentWindow.eval("(" + nextAction.toString() + ")('', true)");
+  check("next: clicking a button-style Next fires its handler", res.found && f.contentDocument.body.dataset.clicked === "yes", JSON.stringify(res));
+  f.remove();
+}
+
+// ---- extractItems ----
+const booksHtml = (await (await fetch("./fixtures/books-page1.html")).text())
+  .replace("<head>", '<head><base href="https://books.toscrape.com/">');
+const books = await inPage(booksHtml, extractItems);
+check("items: finds all 20 books on the real listing page", books.length === 20, "got " + books.length);
+check("items: full title (from title attr, not the cut-off link text)", books[0].title === "A Light in the Attic", JSON.stringify(books[0]));
+check("items: absolute book link", books[0].url === "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html", books[0].url);
+check("items: each card has its own image", new Set(books.map((b) => b.image_url)).size === 20 && books.every((b) => /^https:\/\/books\.toscrape\.com\/media\//.test(b.image_url)), books[1].image_url);
+check("items: card text includes price", /£\d/.test(books[0].text), books[0].text);
+check("items: sidebar category menu is not mistaken for the list", !books.some((b) => /^(Travel|Mystery)$/.test(b.title)));
+
+const cards = (n) => Array.from({ length: n }, (_, i) =>
+  `<li class="card"><a href="/post/${i}"><img src="/p${i}.jpg" width="300" height="200"></a><h2><a href="/post/${i}">Post number ${i}</a></h2><p>Summary text for post number ${i} that is long enough.</p></li>`).join("");
+let it = await inPage(page(`<nav><ul>${["Home", "About", "Blog", "Shop", "Help"].map((x) => `<li><a href="/${x}">${x}</a></li>`).join("")}</ul></nav><main><ul>${cards(6)}</ul></main>`), extractItems);
+check("items: picks content cards over the nav menu", it.length === 6 && it[2].title === "Post number 2" && it[2].text.startsWith("Summary text"), JSON.stringify(it[2]));
+
+it = await inPage(page(`<main>${Array.from({ length: 5 }, (_, i) => `<div class="r"><h3><a href="/r/${i}">Result ${i} about something interesting to read</a></h3><span>desc ${i}</span></div>`).join("")}</main>`), extractItems);
+check("items: text-only result list works (no images)", it.length === 5 && it[0].image_url === null && it[4].url.endsWith("/r/4"), JSON.stringify(it[0]));
+
+it = await inPage(page(`<main><article><h1>One article</h1><p>${"Long text. ".repeat(30)}</p><a href="/x">link</a></article></main>`), extractItems);
+check("items: a single article is not a list", it.length === 0, JSON.stringify(it));
+
+it = await inPage(page(`<main>${Array.from({ length: 4 }, (_, i) => `<div class="quote"><span class="text">Quote number ${i} is a fairly long saying.</span><span>by <small>Author ${i}</small> <a href="/author/${i}">(about)</a></span><div class="tags"><a href="/tag/a">a</a></div></div>`).join("")}</main>`), extractItems);
+check("items: generic '(about)' link text is not used as the title", it.length === 4 && it[1].title === "Quote number 1 is a fairly long saying." && it[1].url.endsWith("/author/1"), JSON.stringify(it[1]));
+
+const longQ = "Long quote sentence. ".repeat(20).trim();
+it = await inPage(page(`<main>${Array.from({ length: 3 }, (_, i) => `<div class="quote"><span class="text">${longQ}</span><span>by <small>Author ${i}</small> <a href="/author/${i}">(about)</a></span></div>`).join("")}</main>`), extractItems);
+check("items: long title is not split into the text column", it.length === 3 && it[0].title.startsWith("Long quote") && !it[0].text.includes("Long quote sentence. Long quote sentence. Long") && it[0].text.startsWith("by Author"), JSON.stringify(it[0]));
+
+it = await inPage(page(`<ul><li><a href="/1">One</a></li><li><a href="/2">Two</a></li></ul>`), extractItems);
+check("items: fewer than 3 cards -> not a list", it.length === 0);
+
+// ---- helpers ----
+check("normalizeUrl drops #fragment", normalizeUrl("https://a.com/x?y=1#top") === "https://a.com/x?y=1");
+check("sameOrigin", sameOrigin("https://a.com/x", "https://a.com/y") && !sameOrigin("https://a.com", "https://b.com"));
+check("skipUrl: files and risky links", skipUrl("https://a.com/f.pdf") && skipUrl("https://a.com/logout") && skipUrl("https://a.com/item?action=delete&id=3") && !skipUrl("https://a.com/blog/post-1"));
+
+const robots = parseRobots(`User-agent: Googlebot\nDisallow: /g\n\nUser-agent: *\nDisallow: /private\nAllow: /private/open\nDisallow: /*.json$\nCrawl-delay: 2`);
+check("robots: disallow", !robotsAllows(robots, "/private/x"));
+check("robots: longest Allow beats Disallow", robotsAllows(robots, "/private/open/y"));
+check("robots: wildcard + end anchor", !robotsAllows(robots, "/data.json") && robotsAllows(robots, "/data.json5"));
+check("robots: other agents' rules ignored, delay read", robotsAllows(robots, "/g") && robots.delay === 2);
+check("robots: empty file allows all", robotsAllows(parseRobots(""), "/anything"));
+check("robots: empty Disallow allows all", robotsAllows(parseRobots("User-agent: *\nDisallow:"), "/x"));
+
+const csv = toCsv([{ url: "https://a.com", title: '=HYPERLINK("x")', text: 'say "hi"' }], ["url", "title", "text"]);
+check("csv: formula neutralised, quotes escaped, BOM present", csv.startsWith("﻿") && csv.includes(`"'=HYPERLINK(""x"")"`) && csv.includes('"say ""hi"""'), csv);
+
+document.getElementById("summary").textContent = failed ? `${failed} FAILED` : `ALL ${out.length} PASSED`;
+document.getElementById("log").textContent = out.join("\n");
+</script>

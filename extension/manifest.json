@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Snippet Crawler",
+  "version": "0.2.2",
+  "description": "Crawl a website page by page (following Next buttons or links) and collect a title, text snippet and image from each page.",
+  "minimum_chrome_version": "114",
+  "action": { "default_title": "Snippet Crawler" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["sidePanel", "scripting", "storage", "activeTab"],
+  "host_permissions": ["http://127.0.0.1:8000/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
+}

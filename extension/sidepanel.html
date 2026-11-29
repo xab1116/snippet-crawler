@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snippet Crawler</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#667085; --line:#e3e6eb; --accent:#1f3a5f; --accent-text:#fff;
+          --ok:#1a7f4b; --ok-bg:#d9f2e3; --bad:#b42318; --bad-bg:#fadbd8; --warn:#8a6100; --warn-bg:#fcf3cf; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12161c; --card:#1b212a; --text:#e8ecf1; --muted:#98a2b3; --line:#2b3340; --accent:#6aa3ff; --accent-text:#0b1220;
+            --ok:#6ee7a8; --ok-bg:#12331f; --bad:#ff8a80; --bad-bg:#3a1714; --warn:#f5d56b; --warn-bg:#352a0b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  main { padding: 14px 12px 40px; }
+  h1 { font-size: 17px; margin: 0 0 10px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 3px; }
+  label:first-child { margin-top:0; }
+  input[type=text], input[type=number], select { width:100%; padding:7px 8px; border-radius:7px; border:1px solid var(--line);
+          background:var(--bg); color:var(--text); font:inherit; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .check { display:flex; gap:6px; align-items:center; margin-top:10px; font-size:13px; color:var(--text); }
+  .check input { margin:0; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  button { border:0; border-radius:7px; padding:8px 12px; font:inherit; font-weight:600; cursor:pointer; background:var(--accent); color:var(--accent-text); }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .bar { height:5px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:12px; display:none; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  #status { margin-top:8px; color:var(--muted); font-size:13px; min-height:18px; }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+  .warn { margin-top:10px; padding:8px; border-radius:7px; background:var(--warn-bg); color:var(--warn); font-size:12px; }
+  #results { margin-top:12px; display:grid; gap:8px; }
+  .item { display:grid; grid-template-columns:64px 1fr; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px; }
+  .thumb { width:64px; height:48px; border-radius:6px; object-fit:cover; background:var(--bg); }
+  .item h3 { margin:0; font-size:13px; line-height:1.3; }
+  .item p { margin:2px 0; color:var(--muted); font-size:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .item a { color:var(--accent); font-size:11px; word-break:break-all; }
+  .badge { display:inline-block; padding:0 7px; border-radius:999px; font-size:11px; font-weight:600; margin-right:4px; }
+  .badge.ok { background:var(--ok-bg); color:var(--ok); } .badge.bad { background:var(--bad-bg); color:var(--bad); } .badge.warn2 { background:var(--warn-bg); color:var(--warn); }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Snippet Crawler <small id="ver" style="font-weight:400;color:var(--muted);font-size:12px"></small></h1>
+  <div class="panel">
+    <label for="start">Start page</label>
+    <input type="text" id="start" placeholder="https://example.com/list?page=1" spellcheck="false">
+    <div class="hint"><a href="#" id="useTab">Use the current tab's address</a></div>
+
+    <label for="mode">What to crawl</label>
+    <select id="mode">
+      <option value="pagination">Follow the "Next" button (paginated list)</option>
+      <option value="site">Whole website (follow links on the same site)</option>
+    </select>
+
+    <div id="paginationOpts">
+      <label for="nextSel">Next button selector (optional; leave blank to auto-detect)</label>
+      <input type="text" id="nextSel" placeholder="e.g. a.next-page" spellcheck="false">
+      <div class="check"><input type="checkbox" id="items" checked><label for="items" style="margin:0;color:inherit;font-size:13px">Collect every item (card) on each list page</label></div>
+      <div class="check"><input type="checkbox" id="detail"><label for="detail" style="margin:0;color:inherit;font-size:13px">Also open each item's own page for a fuller description (slower)</label></div>
+    </div>
+    <div id="siteOpts" class="hidden">
+      <div class="two">
+        <div><label for="depth">Max link depth</label><input type="number" id="depth" value="3" min="0" max="10"></div>
+        <div></div>
+      </div>
+      <div class="check"><input type="checkbox" id="scope"><label for="scope" style="margin:0;color:inherit;font-size:13px">Stay inside the start page's folder</label></div>
+    </div>
+
+    <div class="two">
+      <div><label for="max">Max pages to visit</label><input type="number" id="max" value="50" min="1" max="1000"></div>
+      <div><label for="delay">Delay between pages (ms)</label><input type="number" id="delay" value="1500" min="500" max="30000" step="100"></div>
+    </div>
+
+    <div class="row">
+      <button id="go">Start crawl</button>
+      <button id="stop" class="secondary" disabled>Stop</button>
+    </div>
+    <div class="bar" id="bar"><div id="fill"></div></div>
+    <div id="status"></div>
+    <div class="warn">The crawl runs in a background tab using <b>your browser session</b> (including logins).
+      It never opens links that look like log out / delete / checkout, and it obeys robots.txt.
+      Only crawl sites you are allowed to.</div>
+  </div>
+
+  <div class="row">
+    <button id="csv" class="secondary" disabled>Download CSV</button>
+    <button id="xlsx" class="secondary" disabled>Download Excel</button>
+    <button id="clear" class="secondary" disabled>Clear</button>
+  </div>
+  <div class="hint">Excel export uses the Snippet Crawler app on this computer (double-click <b>Snippet Crawler.command</b> first). CSV works without it.</div>
+
+  <div id="results"></div>
+</main>
+<script type="module" src="sidepanel.js"></script>
+</body>
+</html>

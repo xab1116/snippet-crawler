@@ -41,6 +41,28 @@ Double-click **`Snippet Crawler.command`**. It starts the app and opens it in yo
 click **Crawl**, then **Download Excel**. The workbook has a styled header, colour-coded
 status, clickable links, a Summary sheet, and leaves out columns with nothing in them.
 
+### Chrome extension (crawl a whole site, follow "Next")
+
+A Chrome side-panel extension lives in `extension/`. It opens pages in a background tab (so
+JavaScript-built pages work), reads title/text/image from each, and either:
+
+- **Follows the Next button** through a paginated list, collecting **every item (card) on each list page**
+  (repeated-card detection), and optionally opening each item's own page for a fuller description.
+  The Next button is found by: Auto-detects `rel="next"`, "Next"/"Older"
+  links, arrow buttons, "Load more", and the number after the current page. You can override it
+  with a CSS selector.
+- **Crawls the whole site**: breadth-first over same-site links, with a depth limit.
+
+Safety limits: max 1000 pages, at least 500 ms between pages, obeys robots.txt (and Crawl-delay),
+same site only, skips log-out/delete/checkout-style links, stops when pages repeat.
+
+Install (private, no store): open `chrome://extensions`, turn on **Developer mode**, click
+**Load unpacked**, choose the `extension` folder, then click the extension icon.
+Exports: CSV directly; styled Excel via the local app (start `Snippet Crawler.command` first).
+
+Extension tests: run `python3 -m http.server 8766` inside `extension/`, then open
+`http://127.0.0.1:8766/tests/run.html` in Chrome. It should say ALL PASSED.
+
 ### CLI
 
 ```bash
@@ -75,14 +97,19 @@ print(s.title, s.text, s.image_url, s.source)
 
 ## Limitations
 
-- It crawls only the pages you give it (max 100 per run in the app). It never follows links,
-  so it cannot crawl a whole site or run forever.
+- The Python app fetches only the pages you give it (max 50 per request). It never follows links.
+  The Chrome extension is what follows "Next" buttons and links, capped at 1000 rows per run.
 - It will not work on every site: robots.txt blocks, logins/paywalls, bot protection, and
   JavaScript-only pages (try browser mode) can all fail.
-- Pages that block bots, or need a login, will return a failure status.
+- Infinite-scroll feeds (no Next button) are not supported yet.
+- The extension reads cards generically (title, text, image, link). It does not extract
+  phone numbers, addresses or other site-specific fields.
+- Scraping Google Maps, Yelp and similar directories is against their terms and is not supported;
+  use their official APIs or open data such as OpenStreetMap instead.
 - The heuristic layer can pick a poor image (for example a logo or crest). Treat `source: heuristic`
   results as lower confidence.
 - It does not check image licences. If you reuse images, verify the licence yourself.
+- Tested on public practice sites (books.toscrape.com, quotes.toscrape.com), not at scale.
 
 ## Project layout
 
@@ -94,5 +121,6 @@ src/snippet_crawler/
   export.py     CSV / XLSX writers
   cli.py        snippet-crawl command
   api.py        FastAPI app
+extension/       Chrome extension (side panel, Next-button detection, list-item detection)
 tests/
 ```

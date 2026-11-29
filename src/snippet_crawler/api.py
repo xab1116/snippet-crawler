@@ -36,7 +36,7 @@ class SnippetIn(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    snippets: list[SnippetIn] = Field(min_length=1, max_length=500)
+    snippets: list[SnippetIn] = Field(min_length=1, max_length=1000)
 
 
 @app.get("/", include_in_schema=False)
