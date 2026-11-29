@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snippet Crawler</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1c2430; --muted: #667085; --line: #e3e6eb;
+    --accent: #1f3a5f; --accent-text: #ffffff; --ok: #1a7f4b; --ok-bg: #d9f2e3;
+    --bad: #b42318; --bad-bg: #fadbd8; --warn: #8a6100; --warn-bg: #fcf3cf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --card: #1b212a; --text: #e8ecf1; --muted: #98a2b3; --line: #2b3340;
+      --accent: #6aa3ff; --accent-text: #0b1220; --ok: #6ee7a8; --ok-bg: #12331f;
+      --bad: #ff8a80; --bad-bg: #3a1714; --warn: #f5d56b; --warn-bg: #352a0b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  textarea { width: 100%; min-height: 120px; resize: vertical; padding: 10px; border-radius: 8px;
+             border: 1px solid var(--line); background: var(--bg); color: var(--text);
+             font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  label.opt { color: var(--muted); font-size: 13px; }
+  button { border: 0; border-radius: 8px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .spacer { flex: 1; }
+  #status { color: var(--muted); font-size: 14px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 12px; display: none; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #results { margin-top: 20px; display: grid; gap: 12px; }
+  .item { display: grid; grid-template-columns: 160px 1fr; gap: 14px; background: var(--card);
+          border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .thumb { width: 160px; height: 110px; border-radius: 8px; background: var(--bg); object-fit: cover;
+           display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
+  .item h3 { margin: 0 0 4px; font-size: 16px; }
+  .item p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+  .item a { color: var(--accent); word-break: break-all; font-size: 13px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-right: 6px; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 24px; }
+  @media (max-width: 600px) { .item { grid-template-columns: 1fr; } .thumb { width: 100%; height: 160px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Snippet Crawler</h1>
+  <p class="sub">Paste web page links, one per line. Get a title, text snippet and main image for each.</p>
+
+  <div class="panel">
+    <textarea id="urls" placeholder="https://en.wikipedia.org/wiki/University_of_Sydney&#10;https://books.toscrape.com" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="go">Crawl</button>
+      <button id="dl" class="secondary" disabled>Download Excel</button>
+      <button id="clear" class="secondary">Clear</button>
+      <span class="spacer"></span>
+      <label class="opt"><input type="checkbox" id="browser"> Try browser mode for JavaScript pages (slower)</label>
+    </div>
+    <div class="bar" id="bar"><div id="fill"></div></div>
+    <div class="row"><span id="status"></span></div>
+  </div>
+
+  <div id="results"></div>
+
+  <p class="note">Each link is a single page; this tool never follows links to other pages.
+    It respects robots.txt, so some sites will be skipped. It does not check image licences.</p>
+</main>
+
+<script>
+const MAX_URLS = 100, CONCURRENCY = 3;
+const $ = (id) => document.getElementById(id);
+let results = [];   // in input order
+let running = false;
+
+function badge(status) {
+  const el = document.createElement("span");
+  el.className = "badge " + (status === "ok" ? "ok" : status === "no_content" ? "warn" : "bad");
+  el.textContent = status.replaceAll("_", " ");
+  return el;
+}
+
+function card(s) {
+  const item = document.createElement("div");
+  item.className = "item";
+
+  const thumb = document.createElement("div");
+  thumb.className = "thumb";
+  if (s.image_url) {
+    const img = document.createElement("img");
+    img.className = "thumb";
+    img.referrerPolicy = "no-referrer";
+    img.alt = "";
+    img.src = s.image_url;
+    img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"),
+      { className: "thumb", textContent: "image didn't load" })); };
+    item.append(img);
+  } else {
+    thumb.textContent = "no image";
+    item.append(thumb);
+  }
+
+  const body = document.createElement("div");
+  const h = document.createElement("h3");
+  h.textContent = s.title || "(no title)";
+  const meta = document.createElement("div");
+  meta.append(badge(s.status));
+  if (s.source) { const t = document.createElement("span"); t.className = "badge warn"; t.textContent = "via " + s.source; meta.append(t); }
+  const p = document.createElement("p");
+  p.textContent = s.text || s.error || "";
+  const a = document.createElement("a");
+  a.textContent = s.url;
+  if (/^https?:\/\//i.test(s.url)) { a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+  body.append(h, meta, p, a);
+  item.append(body);
+  return item;
+}
+
+function render() {
+  const box = $("results");
+  box.replaceChildren(...results.filter(Boolean).map(card));
+}
+
+function parseUrls() {
+  const lines = $("urls").value.split(/\s+/).map(x => x.trim()).filter(Boolean);
+  return [...new Set(lines)];
+}
+
+async function crawlOne(url) {
+  try {
+    const r = await fetch("/api/crawl", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls: [url], browser: $("browser").checked }),
+    });
+    if (!r.ok) throw new Error("server said " + r.status);
+    return (await r.json())[0];
+  } catch (e) {
+    return { url, status: "fetch_error", error: String(e.message || e), title: null, text: null, image_url: null, source: null };
+  }
+}
+
+async function run() {
+  if (running) return;
+  let urls = parseUrls();
+  if (!urls.length) { $("status").textContent = "Paste at least one link first."; return; }
+  const bad = urls.filter(u => !/^https?:\/\//i.test(u));
+  if (bad.length) { $("status").textContent = "These don't start with http:// or https://: " + bad.slice(0, 3).join(", "); return; }
+  if (urls.length > MAX_URLS) { urls = urls.slice(0, MAX_URLS); $("status").textContent = "Only the first " + MAX_URLS + " links will be crawled. "; }
+
+  running = true; results = new Array(urls.length); render();
+  $("go").disabled = true; $("dl").disabled = true; $("bar").style.display = "block";
+  let done = 0, next = 0;
+  const tick = () => { $("fill").style.width = (100 * done / urls.length) + "%"; $("status").textContent = `Crawled ${done} of ${urls.length}…`; };
+  tick();
+  async function worker() {
+    while (next < urls.length) {
+      const i = next++;
+      results[i] = await crawlOne(urls[i]);
+      done++; tick(); render();
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, urls.length) }, worker));
+  const ok = results.filter(r => r && r.status === "ok").length;
+  $("status").textContent = `Done: ${ok} of ${urls.length} succeeded.`;
+  $("go").disabled = false; $("dl").disabled = false; running = false;
+}
+
+async function download() {
+  const rows = results.filter(Boolean);
+  if (!rows.length) return;
+  $("dl").disabled = true;
+  try {
+    const r = await fetch("/api/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snippets: rows }),
+    });
+    if (!r.ok) throw new Error("export failed (" + r.status + ")");
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "snippets.xlsx";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) { $("status").textContent = String(e.message || e); }
+  $("dl").disabled = false;
+}
+
+$("go").onclick = run;
+$("dl").onclick = download;
+$("clear").onclick = () => { if (running) return; $("urls").value = ""; results = []; render(); $("dl").disabled = true; $("bar").style.display = "none"; $("status").textContent = ""; };
+</script>
+</body>
+</html>

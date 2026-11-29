@@ -34,6 +34,13 @@ python3 -m venv .venv
 
 ## Usage
 
+### Desktop-style app (no terminal commands)
+
+Double-click **`Snippet Crawler.command`**. It starts the app and opens it in your browser
+(a small Terminal window stays open while it runs; close it to stop the app). Paste links,
+click **Crawl**, then **Download Excel**. The workbook has a styled header, colour-coded
+status, clickable links, a Summary sheet, and leaves out columns with nothing in them.
+
 ### CLI
 
 ```bash
@@ -68,6 +75,10 @@ print(s.title, s.text, s.image_url, s.source)
 
 ## Limitations
 
+- It crawls only the pages you give it (max 100 per run in the app). It never follows links,
+  so it cannot crawl a whole site or run forever.
+- It will not work on every site: robots.txt blocks, logins/paywalls, bot protection, and
+  JavaScript-only pages (try browser mode) can all fail.
 - Pages that block bots, or need a login, will return a failure status.
 - The heuristic layer can pick a poor image (for example a logo or crest). Treat `source: heuristic`
   results as lower confidence.
