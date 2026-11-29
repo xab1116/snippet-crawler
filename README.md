@@ -124,3 +124,7 @@ src/snippet_crawler/
 extension/       Chrome extension (side panel, Next-button detection, list-item detection)
 tests/
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
